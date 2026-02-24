@@ -1,0 +1,178 @@
+import os
+import h5py
+import numpy as np
+from Equation_testing_v2 import SmartTankV2
+
+class DataGeneratorV2:
+    def __init__(self, num_samples=11000): 
+        self.num_samples = num_samples
+        
+        # Αφαιρέσαμε τα Drones
+        self.app_profiles = {
+            'F1': [5.0, 0.35, 750.0, [-0.2, 0.0, 0.1]],            
+            'Rockets': [500.0, 1.5, 810.0, [0.0, 0.0, 10.0]],       
+            'Satellites': [50.0, 0.5, 1000.0, [0.0, 0.0, 0.0]],     
+            'Fighter_Jets': [100.0, 0.6, 800.0, [0.0, 0.0, -0.2]],  
+            'Speedboats': [50.0, 0.4, 740.0, [-1.0, 0.0, -0.5]]     
+        }
+
+    def generate_single_sequence(self, tank, steps=500, app_name=None, current_sample=0):
+        sequence_data = {'q': [], 'dq': [], 'voxel_grids': []}
+        
+        for step in range(steps):
+            # Υπολογισμός Συνολικής Μάζας για ρεαλιστικά Newtons (F = m * a)
+            total_mass = tank.m_robot + tank.m_gasoline
+            
+            # --- ΔΥΝΑΜΙΚΑ ΦΑΙΝΟΜΕΝΑ ΣΤΟΝ ΧΡΟΝΟ ---
+            if (1000 <= current_sample < 3500) or (7000 <= current_sample < 8000) or (current_sample >= 8000 and np.random.rand() > 0.5): 
+                # Κυματισμός ~ 0.5 G (5 m/s^2)
+                tank.F_external[0] = total_mass * (5.0 * np.sin(2 * np.pi * step / steps) + np.random.uniform(-1.0, 1.0)) 
+                tank.F_external[1] = total_mass * (2.0 * np.cos(2 * np.pi * step / steps) + np.random.uniform(-0.5, 0.5))    
+                tank.d_omega_car[2] = 0.1 * np.sin(2 * np.pi * step / steps) + np.random.uniform(-0.02, 0.02)  
+                
+            elif 3500 <= current_sample < 5000:
+                if step < 20:        
+                    # Φρενάρισμα 4 Gs (40 m/s^2)
+                    tank.F_external[0] = -total_mass * 40.0 
+                    tank.F_external[1] = total_mass * 1.0 
+                    tank.d_omega_car[2] = np.random.uniform(2.0, 5.0)   
+                else:
+                    tank.F_external[0] = 0.0  
+                    tank.F_external[1] = 0.0    
+                    tank.d_omega_car[2] = 0.0
+            
+            # 3. Gimbal Saturation
+            if 5000 <= current_sample < 6000:
+                if step == 15: 
+                    tank.dq_current[3] = 0.0 
+                    tank.dq_current[4] = 0.0 
+                    tank.d_omega_car[0] += 1.5 
+                    tank.d_omega_car[1] += 1.5
+
+            tank.update_kinematics()
+            
+            if app_name in ['F1', 'Speedboats']:
+                tank.q_current[2] = 0  
+                tank.dq_current[2] = 0  
+            
+            theta = tank.q_current[5]
+            phi = tank.q_current[6]
+            grid = tank.generate_3d_grid(theta, phi, tank.radius_robot, tank.h)
+            
+            if current_sample >= 8000: 
+                q_noisy = tank.q_current.copy()
+                dq_noisy = tank.dq_current.copy()
+                q_noisy[3:5] += np.random.normal(0, np.radians(0.5), size=2) 
+                dq_noisy[0:2] += np.random.normal(0, 0.5, size=2)            
+                dq_noisy[3:5] += np.random.normal(0, np.radians(1.0), size=2) 
+                
+                sequence_data['q'].append(q_noisy)
+                sequence_data['dq'].append(dq_noisy)
+            else:
+                sequence_data['q'].append(tank.q_current.copy())
+                sequence_data['dq'].append(tank.dq_current.copy())
+                
+            sequence_data['voxel_grids'].append(grid)
+            
+        return sequence_data
+
+    def generate_dataset(self):
+        base_dir = "Dataset_v2"
+        os.makedirs(base_dir, exist_ok=True)
+        
+        for app_name, profile in self.app_profiles.items():
+            print(f"Ξεκινάει η παραγωγή : {app_name}")
+            app_dir = os.path.join(base_dir, app_name)
+            os.makedirs(app_dir, exist_ok=True)
+            
+            tank = SmartTankV2()
+            tank.m_robot, tank.radius_robot, tank.p, r_cg = profile
+            tank.r_tank_to_cg = np.array(r_cg)
+            
+            print("  Χτίσιμο εξισώσεων φυσικής (SymPy)... Παρακαλώ περιμένετε.")
+            tank.generate_symbolic_equations()
+            
+            for sample in range(self.num_samples):
+                tank.q_current = np.zeros(7)
+                tank.dq_current = np.zeros(7)
+                tank.F_external = np.zeros(3)
+                tank.omega_car = np.zeros(3)
+                tank.d_omega_car = np.zeros(3)
+
+                # --- ΚΡΙΣΙΜΟ: Πρώτα ορίζουμε το Fill_Ratio... ---
+                if sample < 1000: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
+                elif sample < 3500: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
+                elif sample < 5000: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
+                elif sample < 6000: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
+                elif sample < 7000: tank.Fill_ratio = np.random.uniform(0.05, 0.15)
+                elif sample < 8000: tank.Fill_ratio = np.random.uniform(0.05, 0.15)
+                else: tank.Fill_ratio = np.random.uniform(0.05, 0.95)
+
+                # --- ΜΕΤΑ υπολογίζουμε αμέσως τις μάζες ---
+                tank.calculate_sloshing_masses_spherical_LUT()
+                
+                # Τώρα μπορούμε να βρούμε με ασφάλεια το total_mass για τις αρχικές δυνάμεις
+                total_mass = tank.m_robot + tank.m_gasoline
+
+                # --- ΟΙ ΑΡΧΙΚΕΣ ΣΥΝΘΗΚΕΣ ΜΕ ΚΛΙΜΑΚΩΣΗ (G-Forces) ---
+                if sample < 1000:
+                    tank.q_current[5:7] = np.random.normal(0, np.radians(5.0), size=2)
+                    tank.dq_current[0] = np.random.uniform(15.0, 80.0)
+                    tank.dq_current[1] = np.random.uniform(-5.0, 5.0)
+                    tank.dq_current[5:7] = np.random.normal(0, np.radians(10.0), size=2)
+                    tank.F_external[0] = total_mass * np.random.uniform(-10.0, 10.0) # ~ 1G
+                    tank.F_external[1] = total_mass * np.random.uniform(-5.0, 5.0)
+                    tank.omega_car[2] = np.random.uniform(-0.5, 0.5)
+
+                elif sample < 3500:
+                    tank.q_current[5:7] = np.random.uniform(np.radians(-15.0), np.radians(15.0), size=2)
+                    tank.dq_current[0] = np.random.uniform(10.0, 85.0)
+                    tank.dq_current[1] = np.random.uniform(-4.0, 6.0)
+                    tank.dq_current[5:7] = np.random.normal(0, np.radians(11.0), size=2)
+                    tank.omega_car[2] = np.random.normal(0, 0.05)
+
+                elif sample < 5000:
+                    tank.q_current[5:7] = np.random.uniform(np.radians(-10.0), np.radians(10.0), size=2)
+                    tank.dq_current[0] = np.random.uniform(5.0, 90.0)
+                    tank.dq_current[1] = np.random.uniform(-6.0, 6.0)
+                    tank.dq_current[5:7] = np.random.normal(0, np.radians(15.0), size=2)
+                    tank.omega_car[2] = np.random.normal(0, 0.1)
+
+                elif sample < 6000:
+                    tank.dq_current[0] = np.random.uniform(20.0, 60.0)
+                    tank.dq_current[3] = np.random.uniform(-5.0, 5.0) 
+                    tank.dq_current[4] = np.random.uniform(-5.0, 5.0) 
+
+                elif sample < 7000:
+                    tank.q_current[5:7] = np.random.normal(0, np.radians(5.0), size=2)
+                    tank.dq_current[0] = np.random.uniform(15.0, 80.0)
+                    tank.F_external[0] = total_mass * np.random.uniform(-10.0, 10.0)
+
+                elif sample < 8000:
+                    tank.q_current[5:7] = np.random.uniform(np.radians(-15.0), np.radians(15.0), size=2)
+                    tank.dq_current[0] = np.random.uniform(10.0, 85.0)
+                    tank.omega_car[2] = np.random.normal(0, 0.1)
+
+                else:
+                    tank.q_current[3:7] = np.random.uniform(np.radians(-20.0), np.radians(20.0), size=4)
+                    tank.dq_current[0] = np.random.uniform(0.0, 100.0)
+                    tank.dq_current[3:7] = np.random.normal(0, np.radians(15.0), size=4)
+                    tank.omega_car[2] = np.random.uniform(-1.0, 1.0)
+                
+                seq_data = self.generate_single_sequence(tank, steps=100, app_name=app_name, current_sample=sample)
+                
+                filename = os.path.join(app_dir, f"sequence_{sample:05d}.h5")
+                with h5py.File(filename, 'w') as hf:
+                    hf.create_dataset('q', data=np.array(seq_data['q']))
+                    hf.create_dataset('dq', data=np.array(seq_data['dq']))
+                    hf.create_dataset('voxel_grids', data=np.array(seq_data['voxel_grids']), compression="gzip")
+                
+                if sample % 500 == 0:
+                    print(f"  Αποθηκεύτηκαν {sample}/{self.num_samples} σενάρια...")
+
+
+if __name__ == "__main__":
+    print("Εκκίνηση Γεννήτριας Δεδομένων...")
+    generator = DataGeneratorV2(num_samples=11000)
+    generator.generate_dataset()
+    print("Η παραγωγή ολοκληρώθηκε επιτυχώς!")
