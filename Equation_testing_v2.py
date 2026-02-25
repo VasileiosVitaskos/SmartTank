@@ -15,13 +15,14 @@ class SmartTankV2:
         self.d_omega_car = np.zeros(3) # [domega_x, domega_y, domega_z]
         self.r_tank_to_cg = np.zeros(3) # Διανυσμα από το κέντρο του ρομπότ προς το κέντρο μάζας του υγρού (m)
         self.tau_gimbal = np.zeros(2) # Εξωτερικές Ροπές από Μοτέρ (Roll, Pitch) σε N*m
+        self.theta_car = 0.0 # Η απόλυτη γωνία (Yaw) του αυτοκινήτου σε σχέση με τον ορίζοντα (radians)
 
         self.c_gimbal_friction = 0.5  # Συντελεστής ιξώδους τριβής στα ρουλεμάν του Gimbal
         
         self.dt = 0.01 # Χρονικό βήμα για την ενημέρωση της κατάστασης (s)
         self.g = 9.81  # Επιτάχυνση λόγω βαρύτητας (m/s^2)
         self.damping_ratio = 0.01 # Συντελεστής απόσβεσης για το sloshing (μικρός για ελαφριά απόσβεση)
-        
+        self.p = 1000.0
         self.h = 0.0 # Ύψος του υγρού μέσα στην δεξαμενή (m)
         self.V = 0.0 # Όγκος του υγρού (m^3)
         self.m_gasoline = 0.0 # Μάζα του υγρού (kg)
@@ -43,7 +44,6 @@ class SmartTankV2:
         h_safe = max(self.h, 0.001) # Ασφαλής τιμή για να αποφευχθεί η μαθηματική ανωμαλία (Singularity) στους πόλους
         
         self.V = np.pi * h_safe**2 * (self.radius_robot * 3 - h_safe) / 3 # Όγκος του υγρού στη σφαιρική δεξαμενή (m^3)
-        self.p = 750.0 # Πυκνότητα της βενζίνης (kg/m^3)
         self.m_gasoline = self.V * self.p # Μάζα του υγρού (kg)
         
         denom = 4 * (3 * self.radius_robot - h_safe) # Παράγοντας για τον υπολογισμό του z_com, αποτρέπει τη μαθηματική ανωμαλία (Singularity) στους πόλους
@@ -77,98 +77,134 @@ class SmartTankV2:
         return self.m0, self.m1, self.L_pendulum, self.h0, self.h1, self.d_slosh, self.omega_sq # Επιστρέφει τις παραμέτρους του sloshing για τη σφαιρική δεξαμενή, υπολογισμένες με βάση την αναλογία πλήρωσης και τους προκαθορισμένους πίνακες LUT, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους και επιτρέποντας την ομαλή παρεμβολή των παραμέτρων ανάλογα με την αναλογία πλήρωσης.
     
     def generate_symbolic_equations(self):
-        t = sp.Symbol('t')  # Χρονικό σύμβολο για τις δυναμικές μεταβλητές (Time symbol for dynamic variables)
-        x, y, z, omega_g, hta_g, theta_l, phi_l = dynamicsymbols('x y z omega_g hta_g theta_l phi_l') # Δυναμικές μεταβλητές για τη θέση και τις γωνίες του συστήματος (Dynamic variables for the position and angles of the system)
+        t = sp.Symbol('t')  
+        x, y, z, omega_g, hta_g, theta_l, phi_l = dynamicsymbols('x y z omega_g hta_g theta_l phi_l') 
         
-        m0_sym, m1_sym, L_p_sym, h0_sym, h1_sym = sp.symbols('m0 m1 L_pendulum h0 h1') # Συμβολικές μεταβλητές για τις παραμέτρους του sloshing (Symbolic variables for the sloshing parameters)
-
-        self.q_sym = sp.Matrix([x, y, z, omega_g, hta_g, theta_l, phi_l]) # Συμβολική αναπαράσταση των γενικευμένων συντεταγμένων (Symbolic representation of the generalized coordinates)
-        self.dq_sym = self.q_sym.diff(t) # Συμβολική αναπαράσταση των γενικευμένων ταχυτήτων (Symbolic representation of the generalized velocities)
+        # ΝΕΟ: Η γωνία του αυτοκινήτου ως συνάρτηση του χρόνου! (Rheonomic Constraint)
+        theta_car = dynamicsymbols('theta_car') 
+        
+        m0_sym, m1_sym, L_p_sym, h0_sym, h1_sym, p_sym = sp.symbols('m0 m1 L_pendulum h0 h1 p') 
+        rx_sym, ry_sym, rz_sym = sp.symbols('rx ry rz') # Η απόσταση του ντεπόζιτου από το CG του αυτοκινήτου
+        
+        self.q_sym = sp.Matrix([x, y, z, omega_g, hta_g, theta_l, phi_l]) 
+        self.dq_sym = self.q_sym.diff(t) 
+        
+        # Παράγωγοι της γωνίας του αυτοκινήτου
+        omega_car_sym = theta_car.diff(t)
+        alpha_car_sym = omega_car_sym.diff(t)
+        
+        # Πίνακας Περιστροφής του ΣΑΣΙ (Yaw)
+        R_car = sp.Matrix([
+            [sp.cos(theta_car), -sp.sin(theta_car), 0],
+            [sp.sin(theta_car),  sp.cos(theta_car), 0],
+            [0,                  0,                 1]
+        ])
         
         R_y = sp.Matrix([
             [ sp.cos(hta_g), 0, sp.sin(hta_g)],
             [ 0,             1, 0            ],
             [-sp.sin(hta_g), 0, sp.cos(hta_g)]
-        ]) # Περιστροφή γύρω από τον άξονα y για το gimbal (Rotation around the y-axis for the gimbal)
-
+        ])
         R_x = sp.Matrix([
             [1, 0,               0             ],
             [0, sp.cos(omega_g), -sp.sin(omega_g)],
             [0, sp.sin(omega_g),  sp.cos(omega_g)]
-        ]) # Περιστροφή γύρω από τον άξονα x για το gimbal (Rotation around the x-axis for the gimbal)
+        ])
 
-        R_gimbal = R_y * R_x # Συνολική περιστροφή του gimbal (Combined rotation of the gimbal)
+        R_gimbal = R_y * R_x 
+        # Η απόλυτη περιστροφή που "νιώθει" το υγρό είναι Αυτοκίνητο + Gimbal!
+        R_total = R_car * R_gimbal 
 
         P_pendulum_local = sp.Matrix([
             L_p_sym * sp.sin(theta_l) * sp.cos(phi_l), 
             L_p_sym * sp.sin(theta_l) * sp.sin(phi_l), 
             -L_p_sym * sp.cos(theta_l)
-        ]) # Τοπική θέση του κέντρου μάζας του pendulum σε σχέση με το gimbal (Local position of the pendulum's center of mass relative to the gimbal)
+        ]) 
         
-        P_robot = sp.Matrix([x, y, z]) # Θέση του κέντρου μάζας του ρομπότ (Position of the robot's center of mass)
-        Pm1_sym = R_gimbal * (P_pendulum_local + sp.Matrix([0, 0, h1_sym])) + P_robot # Θέση του κέντρου μάζας του sloshing blob (Position of the sloshing blob's center of mass)
-        Pm0_sym = R_gimbal * sp.Matrix([0, 0, h0_sym]) + P_robot  # Θέση του κέντρου μάζας του υπόλοιπου υγρού (Position of the remaining fluid's center of mass)
+        P_cg = sp.Matrix([x, y, z]) # Το (x,y,z) είναι πλέον το κέντρο βάρους του ΑΥΤΟΚΙΝΗΤΟΥ!
+        
+        # Το ρεζερβουάρ περιστρέφεται γύρω από το CG του αυτοκινήτου!
+        P_tank = P_cg + R_car * sp.Matrix([rx_sym, ry_sym, rz_sym])
+        
+        Pm1_sym = P_tank + R_total * (P_pendulum_local + sp.Matrix([0, 0, h1_sym])) 
+        Pm0_sym = P_tank + R_total * sp.Matrix([0, 0, h0_sym]) 
 
-        V_robot = P_robot.diff(t) # Ταχύτητα του κέντρου μάζας του ρομπότ (Velocity of the robot's center of mass)
-        Vm1_sym = Pm1_sym.diff(t) # Ταχύτητα του κέντρου μάζας του sloshing blob (Velocity of the sloshing blob's center of mass)
-        Vm0_sym = Pm0_sym.diff(t) # Ταχύτητα του κέντρου μάζας του υπόλοιπου υγρού (Velocity of the remaining fluid's center of mass)
+        V_tank = P_tank.diff(t) # Η ταχύτητα του ντεπόζιτου (Εδώ η sympy γεννάει τη φυγόκεντρο αυτόματα!)
+        Vm1_sym = Pm1_sym.diff(t) # Η ταχύτητα του υγρού (Εδώ η sympy γεννάει το Coriolis!)
+        Vm0_sym = Pm0_sym.diff(t) 
 
-        T_robot = 0.5 * self.m_robot * V_robot.dot(V_robot) # Κινητική ενέργεια του ρομπότ (Kinetic energy of the robot)
-        T_m0 = 0.5 * m0_sym * Vm0_sym.dot(Vm0_sym) # Κινητική ενέργεια του υπόλοιπου υγρού (Kinetic energy of the remaining fluid)
-        T_m1 = 0.5 * m1_sym * Vm1_sym.dot(Vm1_sym)  # Κινητική ενέργεια του sloshing blob (Kinetic energy of the sloshing blob)
+        T_robot = 0.5 * self.m_robot * V_tank.dot(V_tank) 
+        T_m0 = 0.5 * m0_sym * Vm0_sym.dot(Vm0_sym) 
+        T_m1 = 0.5 * m1_sym * Vm1_sym.dot(Vm1_sym)  
         
-        # ΦΥΣΙΚΗ ΑΝΑΒΑΘΜΙΣΗ 1: Αδράνεια Gimbal
-        I_gimbal = 0.25 * self.m_robot * self.radius_robot**2 # Αδρανειακός ροπή για το gimbal, υπολογισμένος ως ένας λεπτός δίσκος με μάζα ίση με τη μάζα του ρομπότ και ακτίνα ίση με την ακτίνα του ρομπότ, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal είναι πλήρως περιστραμμένο.
-        T_gimbal_rot = 0.5 * I_gimbal * (self.dq_sym[3]**2 + self.dq_sym[4]**2) # Κινητική ενέργεια της περιστροφής του gimbal, υπολογισμένη με βάση την αδρανειακή ροπή του gimbal και τις γωνιακές ταχύτητες του gimbal, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal είναι πλήρως περιστραμμένο.
+        I_gimbal = 0.25 * self.m_robot * self.radius_robot**2 
+        T_gimbal_rot = 0.5 * I_gimbal * (self.dq_sym[3]**2 + self.dq_sym[4]**2) 
         
-        # ΦΥΣΙΚΗ ΑΝΑΒΑΘΜΙΣΗ 2: Το υγρό αντιμετωπίζεται ως φυσικό στερεό (Physical Pendulum blob) 
-        # αντί για σημειακή μάζα! Αυτό εξαλείφει αναλυτικά τη μαθηματική ανωμαλία (Singularity) στους πόλους.
-        p_val = getattr(self, 'p', 750.0)  # Ασφαλής ανάγνωση της πυκνότητας (π.χ. 750 kg/m^3)
-        r1_sym = (3 * m1_sym / (4 * sp.pi * p_val))**(1/3)
-        
-        # Η αδράνεια πλέον εξαρτάται από το πραγματικό, δυναμικό μέγεθος του blob!
+        r1_sym = (sp.Rational(3, 4) * m1_sym / (sp.pi * p_sym))**sp.Rational(1, 3)
         I_blob = 0.4 * m1_sym * r1_sym**2
-        epsilon_singularity = 1e-5 # Μικρή τιμή για την αποφυγή της μαθηματικής ανωμαλίας (Singularity) στους πόλους όταν το sloshing blob είναι πλήρως περιστραμμένο.
-        T_pendulum_intrinsic = 0.5 * I_blob * (self.dq_sym[5]**2 + (sp.sin(self.q_sym[5])**2 + epsilon_singularity) * self.dq_sym[6]**2) # Κινητική ενέργεια της εσωτερικής περιστροφής του sloshing blob, υπολογισμένη με βάση την αδρανειακή ροπή του sloshing blob και τις γωνιακές ταχύτητες του sloshing blob, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το sloshing blob είναι πλήρως περιστραμμένο.
+        epsilon_singularity = 1e-5 
+        T_pendulum_intrinsic = 0.5 * I_blob * (self.dq_sym[5]**2 + (sp.sin(self.q_sym[5])**2 + epsilon_singularity) * self.dq_sym[6]**2) 
 
-        T_total = T_robot + T_m0 + T_m1 + T_gimbal_rot + T_pendulum_intrinsic # Συνολική κινητική ενέργεια του συστήματος, υπολογισμένη ως το άθροισμα της κινητικής ενέργειας του ρομπότ, του υπόλοιπου υγρού, του sloshing blob, της περιστροφής του gimbal και της εσωτερικής περιστροφής του sloshing blob, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
+        T_total = T_robot + T_m0 + T_m1 + T_gimbal_rot + T_pendulum_intrinsic 
 
-        V_robot_pot = self.m_robot * self.g * P_robot[2] # Δυναμική ενέργεια του ρομπότ (Potential energy of the robot)
-        V_m0_pot = m0_sym * self.g * Pm0_sym[2] # Δυναμική ενέργεια του υπόλοιπου υγρού (Potential energy of the remaining fluid)
-        V_m1_pot = m1_sym * self.g * Pm1_sym[2] # Δυναμική ενέργεια του sloshing blob (Potential energy of the sloshing blob)
-        V_total = V_robot_pot + V_m0_pot + V_m1_pot # Συνολική δυναμική ενέργεια του συστήματος, υπολογισμένη ως το άθροισμα της δυναμικής ενέργειας του ρομπότ, του υπόλοιπου υγρού και του sloshing blob, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
+        V_robot_pot = self.m_robot * self.g * P_tank[2] 
+        V_m0_pot = m0_sym * self.g * Pm0_sym[2] 
+        V_m1_pot = m1_sym * self.g * Pm1_sym[2] 
+        V_total = V_robot_pot + V_m0_pot + V_m1_pot 
 
-        L = T_total - V_total # Lagrangian του συστήματος, υπολογισμένος ως η διαφορά μεταξύ της συνολικής κινητικής ενέργειας και της συνολικής δυναμικής ενέργειας, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
-        LM = LagrangesMethod(L, list(self.q_sym)) # Δημιουργία του αντικειμένου LagrangesMethod με βάση το Lagrangian και τις γενικευμένες συντεταγμένες.
-        LM.form_lagranges_equations() # Εφαρμογή της μεθόδου του Lagrange για την εξαγωγή των εξισώσεων κίνησης.
-        state_vars = list(self.q_sym) + list(self.dq_sym) + [m0_sym, m1_sym, L_p_sym, h0_sym, h1_sym] # Λίστα με όλες τις μεταβλητές κατάστασης που χρησιμοποιούνται στις εξισώσεις κίνησης, συμπεριλαμβανομένων των γενικευμένων συντεταγμένων, των γενικευμένων ταχυτήτων και των παραμέτρων του sloshing, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
+        L = T_total - V_total 
+        LM = LagrangesMethod(L, list(self.q_sym)) 
+        LM.form_lagranges_equations() 
         
-        self.M_func = sp.lambdify(state_vars, LM.mass_matrix, 'numpy') # Συνάρτηση για τη μάζα-μήτρα (Mass Matrix), υπολογισμένη με βάση τις εξισώσεις κίνησης που προκύπτουν από τη μέθοδο του Lagrange, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
-        self.Forcing_func = sp.lambdify(state_vars, LM.forcing, 'numpy') # Συνάρτηση για τις γενικευμένες δυνάμεις (Forcing Vector), υπολογισμένη με βάση τις εξισώσεις κίνησης που προκύπτουν από τη μέθοδο του Lagrange, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
+        # Προσθέτουμε όλες τις νέες μεταβλητές που πρέπει να ταΐσουμε στον C-Compiler
+        state_vars = list(self.q_sym) + list(self.dq_sym) + [
+            theta_car, omega_car_sym, alpha_car_sym, 
+            m0_sym, m1_sym, L_p_sym, h0_sym, h1_sym, p_sym,
+            rx_sym, ry_sym, rz_sym
+        ] 
+        
+        self.M_func = sp.lambdify(state_vars, LM.mass_matrix, 'numpy') 
+        self.Forcing_func = sp.lambdify(state_vars, LM.forcing, 'numpy')
 
     def update_kinematics(self):
-        params = [self.m0, self.m1, self.L_pendulum, self.h0, self.h1] # Παράμετροι του sloshing που υπολογίζονται με βάση την αναλογία πλήρωσης και τους προκαθορισμένους πίνακες LUT, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
-        state_vals = np.concatenate((self.q_current, self.dq_current, params)) # Τρέχουσες τιμές των μεταβλητών κατάστασης που χρησιμοποιούνται στις εξισώσεις κίνησης, συμπεριλαμβανομένων των γενικευμένων συντεταγμένων, των γενικευμένων ταχυτήτων και των παραμέτρων του sloshing, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
+        # 1. Ενημέρωση της απόλυτης γωνίας του αυτοκινήτου από τη γωνιακή ταχύτητα
+        self.omega_car += self.d_omega_car * self.dt
+        self.theta_car += self.omega_car[2] * self.dt
         
-        M_num = self.M_func(*state_vals) # Μάζα-μήτρα (Mass Matrix) υπολογισμένη με βάση τις τρέχουσες τιμές των μεταβλητών κατάστασης, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
-        f_num = self.Forcing_func(*state_vals).flatten() # Γενικευμένες δυνάμεις (Forcing Vector) υπολογισμένες με βάση τις τρέχουσες τιμές των μεταβλητών κατάστασης, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
+        # 2. Περνάμε και τις 12 σταθερές/παραμέτρους που απαιτεί πλέον ο λύτης
+        params = [
+            self.theta_car, self.omega_car[2], self.d_omega_car[2],
+            self.m0, self.m1, self.L_pendulum, self.h0, self.h1, self.p,
+            self.r_tank_to_cg[0], self.r_tank_to_cg[1], self.r_tank_to_cg[2]
+        ]
         
-        total_mass = self.m_robot + self.m_gasoline # Συνολική μάζα του συστήματος, υπολογισμένη ως το άθροισμα της μάζας του ρομπότ και της μάζας του υγρού, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
+        state_vals = np.concatenate((self.q_current, self.dq_current, params)) 
         
+        M_num = self.M_func(*state_vals) 
+        f_num = self.Forcing_func(*state_vals).flatten() 
         
-        I_gimbal = 0.25 * self.m_robot * self.radius_robot**2 # Αδρανειακός ροπή για το gimbal
+        total_mass = self.m_robot + self.m_gasoline 
+        I_gimbal = 0.25 * self.m_robot * self.radius_robot**2 
         
-        # ΦΥΣΙΚΗ ΑΝΑΒΑΘΜΙΣΗ 3: Καθαρή Μεταφορική Δύναμη.
-        # Αφού οι βαθμοί ελευθερίας x,y,z είναι παγκόσμιοι, η Lagrangian 
-        # ενσωματώνει από μόνη της όλες τις αδρανειακές δυνάμεις!
+        # 3. ΠΕΡΙΣΤΡΟΦΗ ΔΥΝΑΜΕΩΝ (Local to Global):
+        # Ο Generator εφαρμόζει φρένο/γκάζι στον τοπικό άξονα X του αμαξιού.
+        # Εμείς το μετατρέπουμε στο Παγκόσμιο X, Y ανάλογα με το που στρίβει!
+        cos_theta = np.cos(self.theta_car)
+        sin_theta = np.sin(self.theta_car)
+        
+        F_global_x = self.F_external[0] * cos_theta - self.F_external[1] * sin_theta
+        F_global_y = self.F_external[0] * sin_theta + self.F_external[1] * cos_theta
+        F_global_z = self.F_external[2]
+        
+        # Η Lagrangian έχει πλέον ενσωματώσει 100% τα Coriolis, Φυγόκεντρο και Euler!
         F_generalized = np.array([
-            self.F_external[0], 
-            self.F_external[1], 
-            self.F_external[2],
+            F_global_x, 
+            F_global_y, 
+            F_global_z,
             self.tau_gimbal[0],
             self.tau_gimbal[1], 
             0.0, 0.0  
-        ]) # Γενικευμένες δυνάμεις που περιλαμβάνουν μόνο τις εξωτερικές δυνάμεις, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα, καθώς οι αδρανειακές δυνάμεις έχουν ήδη ενσωματωθεί στη Lagrangian και δεν χρειάζεται να προστεθούν ξεχωριστά.
+        ])
         
         RHS = f_num + F_generalized # Δεξιά πλευρά της εξίσωσης κίνησης, που περιλαμβάνει τις γενικευμένες δυνάμεις και τις εξωτερικές δυνάμεις, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα.
         
@@ -180,7 +216,7 @@ class SmartTankV2:
 
         # Semi-Implicit Euler (Συμπλεκτική Ολοκλήρωση για διατήρηση ενέργειας)
         dq_next = self.dq_current + ddq * self.dt # Ενημέρωση των ταχυτήτων με βάση τις επιταχύνσεις, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα, καθώς η Semi-Implicit Euler διατηρεί την ενέργεια του συστήματος καλύτερα από την Explicit Euler και δεν θα προκαλέσει αριθμητική έκρηξη (stiffness) λόγω των τριβών.
-        
+        dq_next = np.clip(dq_next, -50.0, 50.0) # Περιορισμός των ταχυτήτων για να αποφευχθεί η μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το sloshing blob είναι πλήρως περιστραμμένα, καθώς οι υπερβολικές ταχύτητες θα μπορούσαν να προκαλέσουν αριθμητική έκρηξη (stiffness) λόγω των τριβών.
         # ΦΥΣΙΚΗ ΑΝΑΒΑΘΜΙΣΗ 4: Operator Splitting για τις Τριβές (Αναλυτική Λύση).
         # Η προσθήκη τριβής στη μήτρα προκαλεί αριθμητική έκρηξη (stiffness) στο Explicit Euler. 
         # Λύνουμε τη διαφορική της τριβής αναλυτικά (e^(-ct)) ώστε η θερμοδυναμική ευστάθεια να είναι εγγυημένη.
@@ -212,7 +248,8 @@ class SmartTankV2:
         X, Y, Z = np.meshgrid(x, y, z, indexing='ij') # Δημιουργία 3D grid με βάση τα x, y, z, όπου το indexing='ij' διασφαλίζει ότι οι διαστάσεις του grid αντιστοιχούν σωστά στις μεταβλητές x, y, z.
 
         slope = np.clip(np.tan(theta), -10.0, 10.0)
-        Z_surface = (X * np.cos(phi) + Y * np.sin(phi)) * slope + (-radius_robot + h)
+        secant_theta = np.sqrt(1.0 + slope**2)
+        Z_surface = (X * np.cos(phi) + Y * np.sin(phi)) * slope - (radius_robot - h) * secant_theta
         fluid_fraction = np.clip((Z_surface - Z) / dz + 0.5, 0.0, 1.0) # Υπολογισμός του κλάσματος πλήρωσης του υγρού σε κάθε σημείο του grid, με βάση τη θέση του σημείου σε σχέση με την επιφάνεια του υγρού. Το κλάσμα υπολογίζεται ως η απόσταση του σημείου από την επιφάνεια, κανονικοποιημένη με το βήμα dz, και μετατοπισμένη κατά 0.5 για να εξασφαλίσει ότι τα σημεία πάνω από την επιφάνεια έχουν κλάσμα κοντά στο 1, ενώ τα σημεία κάτω από την επιφάνεια έχουν κλάσμα κοντά στο 0. Το αποτέλεσμα περιορίζεται στο εύρος [0, 1] για να διασφαλιστεί ότι το κλάσμα είναι έγκυρο.
         sphere_mask = (X**2 + Y**2 + Z**2 <= radius_robot**2).astype(np.float32) # Δημιουργία μάσκας για να διασφαλιστεί ότι μόνο τα σημεία εντός της σφαιρικής δεξαμενής λαμβάνονται υπόψη, με βάση την εξίσωση της σφαίρας. Η μάσκα είναι 1 για τα σημεία εντός της σφαίρας και 0 για τα σημεία εκτός της σφαίρας, αποφεύγοντας έτσι τη μαθηματική ανωμαλία (Singularity) στους πόλους όταν το gimbal ή το pendulum είναι πλήρως περιστραμμένα, καθώς τα σημεία εκτός της σφαίρας δεν θα επηρεάζουν τον υπολογισμό των δυνάμεων και των επιταχύνσεων.
 
