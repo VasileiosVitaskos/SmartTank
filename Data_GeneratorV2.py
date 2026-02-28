@@ -4,15 +4,19 @@ import numpy as np
 from Equation_testing_v2 import SmartTankV2
 
 class DataGeneratorV2:
-    def __init__(self, num_samples=15000): 
+    def __init__(self, num_samples=15000, seed=42): 
         self.num_samples = num_samples
-        
+        np.random.seed(seed)
         # Αφαιρέσαμε τα Drones
         self.app_profiles = {'F1': [5.0, 0.35, 750.0, [-0.2, 0.0, 0.1]]}
 
     def generate_single_sequence(self, tank, steps=500, app_name=None, current_sample=0):
-        sequence_data = {'q': [], 'dq': [], 'voxel_grids': []}
+        sequence_data = {'q': [], 'dq': [], 'ddq': [], 'tau': [], 'voxel_grids': []}
         
+        #FORCE_SLEW = 200.0  # Μέγιστη επιτρεπτή αλλαγή δύναμης ανά δευτερόλεπτο
+        F_target = tank.F_external.copy()
+        target_tau = np.zeros(2)
+
         for step in range(steps):
             # Υπολογισμός Συνολικής Μάζας για ρεαλιστικά Newtons (F = m * a)
             total_mass = tank.m_robot + tank.m_gasoline
@@ -20,20 +24,19 @@ class DataGeneratorV2:
             # --- ΔΥΝΑΜΙΚΑ ΦΑΙΝΟΜΕΝΑ ΣΤΟΝ ΧΡΟΝΟ ---
             if (1000 <= current_sample < 3500) or (7000 <= current_sample < 8000) or (current_sample >= 8000 and np.random.rand() > 0.5): 
                 # Κυματισμός ~ 0.5 G (5 m/s^2)
-                tank.F_external[0] = total_mass * (5.0 * np.sin(2 * np.pi * step / steps) + np.random.uniform(-1.0, 1.0)) 
-                tank.F_external[1] = total_mass * (2.0 * np.cos(2 * np.pi * step / steps) + np.random.uniform(-0.5, 0.5))    
+                F_target[0] = total_mass * (5.0 * np.sin(2 * np.pi * step / steps) + np.random.uniform(-1.0, 1.0)) 
+                F_target[1] = total_mass * (2.0 * np.cos(2 * np.pi * step / steps) + np.random.uniform(-0.5, 0.5)) 
                 tank.d_omega_car[2] = 0.1 * np.sin(2 * np.pi * step / steps) + np.random.uniform(-0.02, 0.02)  
                 
             elif 3500 <= current_sample < 5000:
                 if step < 20:        
                     # Φρενάρισμα 4 Gs (40 m/s^2)
-                    tank.F_external[0] = -total_mass * 40.0 
-                    tank.F_external[1] = total_mass * 1.0 
-                    
+                    F_target[0] = -total_mass * 40.0 # <-- ΑΛΛΑΓΗ
+                    F_target[1] = total_mass * 1.0   # <-- ΑΛΛΑΓΗ
                     tank.d_omega_car[2] = np.random.uniform(2.0, 5.0)   
                 else:
-                    tank.F_external[0] = 0.0  
-                    tank.F_external[1] = 0.0
+                    F_target[0] = 0.0  
+                    F_target[1] = 0.0
                        
                     tank.d_omega_car[2] = 0.0
             
@@ -43,10 +46,29 @@ class DataGeneratorV2:
                 if step == 15: 
                     tank.dq_current[3] = 0.0 
                     tank.dq_current[4] = 0.0 
-                    tank.d_omega_car[0] = 1.5 
-                    tank.d_omega_car[1] = 1.5
+                    #tank.d_omega_car[0] = 1.5 
+                    #tank.d_omega_car[1] = 1.5
 
-            tank.update_kinematics()
+            if current_sample >= 11000:
+                # Κάθε 20 steps (0.2 sec), αλλάζουμε τυχαία τον στόχο της ροπής στα μοτέρ
+                if step % 20 == 0:
+                    target_tau = np.random.uniform(-5.0, 5.0, size=2)
+                # Περνάμε την εντολή από τα όρια της C++ συνάρτησης (Limits/Slew)
+                applied_tau = tank.set_tau_gimbal(target_tau)
+            else:
+                # Στα προηγούμενα σενάρια, τα μοτέρ είναι σβηστά (παθητικό Gimbal)
+                applied_tau = tank.set_tau_gimbal([0.0, 0.0])
+
+            # Jerk = 200 m/s^3. Πολλαπλασιάζουμε με total_mass για να γίνει Ρυθμός Δύναμης (Newtons/sec)
+            ACCEL_SLEW = 200.0  
+            max_delta_force = total_mass * ACCEL_SLEW * tank.dt
+            
+            tank.F_external[:2] = np.clip(
+                F_target[:2],
+                tank.F_external[:2] - max_delta_force,
+                tank.F_external[:2] + max_delta_force
+            )
+            _, _, ddq = tank.update_kinematics()
             
             
             theta = tank.q_current[5]
@@ -65,7 +87,8 @@ class DataGeneratorV2:
             else:
                 sequence_data['q'].append(tank.q_current.copy())
                 sequence_data['dq'].append(tank.dq_current.copy())
-                
+            sequence_data['ddq'].append(ddq.copy())
+            sequence_data['tau'].append(applied_tau.copy())    
             sequence_data['voxel_grids'].append(grid)
             
         return sequence_data
@@ -93,6 +116,7 @@ class DataGeneratorV2:
                 tank.omega_car = np.zeros(3)
                 tank.d_omega_car = np.zeros(3)
                 tank.tau_gimbal = np.zeros(2)
+                tank._tau_applied = np.zeros(2)
 
                 # --- ΚΡΙΣΙΜΟ: Πρώτα ορίζουμε το Fill_Ratio... ---
                 if sample < 1000: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
@@ -179,8 +203,13 @@ class DataGeneratorV2:
                 with h5py.File(filename, 'w') as hf:
                     hf.create_dataset('q', data=np.array(seq_data['q']))
                     hf.create_dataset('dq', data=np.array(seq_data['dq']))
+                    hf.create_dataset('ddq', data=np.array(seq_data['ddq']))
                     hf.create_dataset('voxel_grids', data=np.array(seq_data['voxel_grids']), compression="gzip")
-                
+                    hf.create_dataset('tau', data=np.array(seq_data['tau']))
+                    hf.attrs['fill_ratio']    = tank.Fill_ratio
+                    hf.attrs['damping_ratio'] = tank.damping_ratio
+                    hf.attrs['m1']            = tank.m1
+                    hf.attrs['omega_n']       = float(np.sqrt(tank.omega_sq))
                 if sample % 500 == 0:
                     print(f"  Αποθηκεύτηκαν {sample}/{self.num_samples} σενάρια...")
 

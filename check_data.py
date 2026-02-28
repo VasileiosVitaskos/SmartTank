@@ -5,8 +5,8 @@ import matplotlib.animation as animation
 import os
 
 # 1. Ρυθμίσεις Διαδρομών και Παραμέτρων
-file_path = r"C:\Users\user\Desktop\FNO_SLOSHING\F1\sequence_11131.h5"
-output_video_path = r"C:\Users\user\Desktop\FNO_SLOSHING\sequence_11131_3D_Visualization.mp4"
+file_path = r"C:\Users\user\Desktop\FNO_SLOSHING\F1\sequence_03702.h5"
+output_video_path = r"C:\Users\user\Desktop\FNO_SLOSHING\sequence_03702_3D_Visualization.mp4"
 
 radius_robot = 0.2
 grid_size = 32
