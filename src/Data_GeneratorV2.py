@@ -7,11 +7,10 @@ class DataGeneratorV2:
     def __init__(self, num_samples=15000, seed=42): 
         self.num_samples = num_samples
         np.random.seed(seed)
-        # Αφαιρέσαμε τα Drones
         self.app_profiles = {'F1': [5.0, 0.35, 750.0, [-0.2, 0.0, 0.1]]}
 
-    def generate_single_sequence(self, tank, steps=500, app_name=None, current_sample=0):
-        sequence_data = {'q': [], 'dq': [], 'ddq': [], 'tau': [], 'voxel_grids': []}
+    def generate_single_sequence(self, tank, steps=500, current_sample=0):
+        sequence_data = {'q': [], 'dq': [], 'ddq': [], 'tau': [], 'voxel_grids': [], 'omega_car': [], 'd_omega_car': []}
         
         #FORCE_SLEW = 200.0  # Μέγιστη επιτρεπτή αλλαγή δύναμης ανά δευτερόλεπτο
         F_target = tank.F_external.copy()
@@ -84,7 +83,11 @@ class DataGeneratorV2:
                 
                 sequence_data['q'].append(q_noisy)
                 sequence_data['dq'].append(dq_noisy)
+                sequence_data['omega_car'].append(tank.omega_car.copy())
+                sequence_data['d_omega_car'].append(tank.d_omega_car.copy())
             else:
+                sequence_data['omega_car'].append(tank.omega_car.copy())
+                sequence_data['d_omega_car'].append(tank.d_omega_car.copy())
                 sequence_data['q'].append(tank.q_current.copy())
                 sequence_data['dq'].append(tank.dq_current.copy())
             sequence_data['ddq'].append(ddq.copy())
@@ -94,8 +97,11 @@ class DataGeneratorV2:
         return sequence_data
 
     def generate_dataset(self):
-        base_dir = "Dataset_v2"
-        os.makedirs(base_dir, exist_ok=True)
+        from config import Config # Εισαγωγή του Config
+        
+        # Ορίζουμε ως app_dir κατευθείαν τον φάκελο F1 του Config!
+        app_dir = Config.DATA_DIR 
+        os.makedirs(app_dir, exist_ok=True)
         
         for app_name, profile in self.app_profiles.items():
             print(f"Ξεκινάει η παραγωγή : {app_name}")
@@ -106,7 +112,6 @@ class DataGeneratorV2:
             tank.m_robot, tank.radius_robot, tank.p, r_cg = profile
             tank.r_tank_to_cg = np.array(r_cg)
             
-            print("  Χτίσιμο εξισώσεων φυσικής (SymPy)... Παρακαλώ περιμένετε.")
             tank.generate_symbolic_equations()
             
             for sample in range(self.num_samples):
@@ -118,7 +123,7 @@ class DataGeneratorV2:
                 tank.tau_gimbal = np.zeros(2)
                 tank._tau_applied = np.zeros(2)
 
-                # --- ΚΡΙΣΙΜΟ: Πρώτα ορίζουμε το Fill_Ratio... ---
+    
                 if sample < 1000: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
                 elif sample < 3500: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
                 elif sample < 5000: tank.Fill_ratio = np.random.uniform(0.20, 0.90)
@@ -128,13 +133,13 @@ class DataGeneratorV2:
                 elif sample < 11000: tank.Fill_ratio = np.random.uniform(0.05, 0.95)
                 else: tank.Fill_ratio = np.random.uniform(0.05, 0.40)
 
-                # --- ΜΕΤΑ υπολογίζουμε αμέσως τις μάζες ---
+                
                 tank.calculate_sloshing_masses_spherical_LUT()
                 
                 # Τώρα μπορούμε να βρούμε με ασφάλεια το total_mass για τις αρχικές δυνάμεις
                 total_mass = tank.m_robot + tank.m_gasoline
 
-                # --- ΟΙ ΑΡΧΙΚΕΣ ΣΥΝΘΗΚΕΣ ΜΕ ΚΛΙΜΑΚΩΣΗ (G-Forces) ---
+               
                 if sample < 1000:
                     tank.q_current[5:7] = np.random.normal(0, np.radians(5.0), size=2)
                     tank.dq_current[0] = 0.0
@@ -197,13 +202,15 @@ class DataGeneratorV2:
                     tank.F_external[0] = total_mass * np.random.uniform(-15.0, 15.0) 
                     tank.omega_car[2] = np.random.normal(0, 0.2)
                 
-                seq_data = self.generate_single_sequence(tank, steps=100, app_name=app_name, current_sample=sample)
+                seq_data = self.generate_single_sequence(tank, steps=100, current_sample=sample)
                 
                 filename = os.path.join(app_dir, f"sequence_{sample:05d}.h5")
                 with h5py.File(filename, 'w') as hf:
                     hf.create_dataset('q', data=np.array(seq_data['q']))
                     hf.create_dataset('dq', data=np.array(seq_data['dq']))
                     hf.create_dataset('ddq', data=np.array(seq_data['ddq']))
+                    hf.create_dataset('omega_car', data=np.array(seq_data['omega_car']))
+                    hf.create_dataset('d_omega_car', data=np.array(seq_data['d_omega_car']))
                     hf.create_dataset('voxel_grids', data=np.array(seq_data['voxel_grids']), compression="gzip")
                     hf.create_dataset('tau', data=np.array(seq_data['tau']))
                     hf.attrs['fill_ratio']    = tank.Fill_ratio
@@ -215,7 +222,7 @@ class DataGeneratorV2:
 
 
 if __name__ == "__main__":
-    print("Εκκίνηση Γεννήτριας Δεδομένων...")
+    print("START")
     generator = DataGeneratorV2(num_samples=15000)
     generator.generate_dataset()
-    print("Η παραγωγή ολοκληρώθηκε επιτυχώς")
+    print("FINISH")
