@@ -24,3 +24,9 @@ class SpectralConv3d(nn.Module):
 
     def forward(self, x):
         x_ft = torch.fft.rfftn(x, dim=[-3, -2, -1],norm="forward")
+        batchsize = x.shape[0]
+        out_ft = torch.zeros(batchsize, self.out_channels, x.size(-3), x.size(-2), x_ft.size(-1),  dtype=torch.complex64, device=x.device)
+        out_ft[:, :, :self.modes1, :self.modes2, :self.modes3] = self.compl_mul3d(x_ft[:, :, :self.modes1, :self.modes2, :self.modes3], self.weights1)
+        out_ft[:, :, -self.modes1:, :self.modes2, :self.modes3] = self.compl_mul3d(x_ft[:, :,  -self.modes1:, :self.modes2, :self.modes3], self.weights2)
+        out_ft[:, :, :self.modes1, -self.modes2:, :self.modes3] = self.compl_mul3d(x_ft[:, :, :self.modes1, -self.modes2:, :self.modes3], self.weights3)
+        out_ft[:, :, -self.modes1:, -self.modes2:, :self.modes3] = self.compl_mul3d(x_ft[:, :, -self.modes1:, -self.modes2:, :self.modes3], self.weights4)
