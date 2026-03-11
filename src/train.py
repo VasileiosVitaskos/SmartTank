@@ -38,11 +38,13 @@ def main():
 
             loss.backward()
 
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+
             optimizer.step()
 
             epoch_loss += loss.item()
-
-            print(f"we are at {batch_idx}")
+            if batch_idx % 100 == 0:
+                print(f"we are at {batch_idx}")
 
         scheduler.step()
 

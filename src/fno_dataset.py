@@ -5,7 +5,7 @@ import numpy as np # Εισαγωγή της numpy για γρήγορους μ�
 import os # Εισαγωγή της os για λειτουργίες συστήματος, όπως η πλοήγηση στους φακέλους του λειτουργικού.
 
 class FNOSloshDataset(Dataset): # Ορισμός της κλάσης μας που κληρονομεί από το Dataset, ώστε να είναι συμβατή με τον DataLoader του PyTorch.
-    def __init__(self, data_dir=None, dt=0.01, window_size=10, prediction_horizon=25, x_mean=None, x_std=None, y_mean=None, y_std=None): # Ο κατασκευαστής. Σημείωση: το prediction_horizon έγινε default 25 (0.25s) για F1.
+    def __init__(self, data_dir=None, dt=0.01, window_size=10, prediction_horizon=25, x_mean=None, x_std=None, y_mean=None, y_std=None, augment=True): # Ο κατασκευαστής. Σημείωση: το prediction_horizon έγινε default 25 (0.25s) για F1.
         self.dt = dt # Αποθήκευση του χρονικού βήματος (0.01s) της προσομοίωσης.
         self.window_size = window_size # Ορισμός του μεγέθους του ιστορικού παραθύρου (πόσα καρέ βλέπει στο παρελθόν).
         self.prediction_horizon = prediction_horizon # Ορισμός του χρονικού ορίζοντα (πόσα βήματα στο μέλλον πρέπει να προβλέψει).
@@ -14,7 +14,7 @@ class FNOSloshDataset(Dataset): # Ορισμός της κλάσης μας πο
         self.x_std = x_std # Αποθήκευση της τυπικής απόκλισης των κινηματικών μεταβλητών για το Z-Score Normalization.
         self.y_mean = y_mean # Αποθήκευση της μέσης τιμής των μεταβλητών-στόχων (εξόδου) για κανονικοποίηση.
         self.y_std = y_std # Αποθήκευση της τυπικής απόκλισης των μεταβλητών-στόχων (εξόδου) για κανονικοποίηση.
-        
+        self.augment = augment
         # --- ΓΕΩΜΕΤΡΙΚΑ ΟΡΙΑ (MASK GRID) ---
         x_lin = np.linspace(-0.2, 0.2, 32) # Δημιουργία 1D πίνακα με 32 ισαπέχοντα σημεία από -0.2m έως 0.2m (τα όρια της δεξαμενής).
         X, Y, Z = np.meshgrid(x_lin, x_lin, x_lin, indexing='ij') # Δημιουργία 3D πλέγματος συντεταγμένων (32x32x32).
@@ -26,7 +26,8 @@ class FNOSloshDataset(Dataset): # Ορισμός της κλάσης μας πο
             for file in files: # Βρόχος που διατρέχει όλα τα αρχεία.
                 if file.endswith('.h5'):  # Έλεγχος αν το αρχείο έχει κατάληξη .h5.
                     self.data.append(os.path.join(root, file)) # Δημιουργία του πλήρους path του αρχείου και προσθήκη του στη λίστα.
-                
+        self.data = sorted(self.data)  # Ταξινομεί τα αρχεία (sequence_00000.h5, sequence_00001.h5, κ.ο.κ.)
+
     def __len__(self): # Μέθοδος που απαιτείται από το PyTorch για να ξέρει πόσα δείγματα έχει συνολικά το dataset.
         return len(self.data) 
     
@@ -45,8 +46,12 @@ class FNOSloshDataset(Dataset): # Ορισμός της κλάσης μας πο
             # 2. ΧΡΟΝΙΚΑ ΠΑΡΑΘΥΡΑ
             total_steps = q_array.shape[0] # Συνολικά βήματα στο αρχείο.
             max_start_idx = total_steps - self.window_size - self.prediction_horizon # Μέγιστος δείκτης εκκίνησης.
+            # --- Η ΔΙΟΡΘΩΣΗ: Σταθερό παράθυρο στο Eval, Τυχαίο στο Train ---
+            if self.augment:
+                start_idx = np.random.randint(0, max_start_idx + 1) # Τυχαία επιλογή της αρχής (Training)
+            else:
+                start_idx = 0  # Πάντα ξεκινάμε από την αρχή του σεναρίου στο Evaluation (ή max_start_idx // 2 για τη μέση)
             
-            start_idx = np.random.randint(0, max_start_idx + 1) # Τυχαία επιλογή της αρχής του παραθύρου.
             end_idx = start_idx + self.window_size # Ορισμός τέλους παραθύρου.
             target_idx = end_idx + self.prediction_horizon - 1 # Χρονική στιγμή Στόχου στο μέλλον.
 
@@ -63,11 +68,13 @@ class FNOSloshDataset(Dataset): # Ορισμός της κλάσης μας πο
             # --- 4. DATA AUGMENTATION: ZERO-ORDER HOLD (ZOH) ---
             # Προσομοίωση καθυστέρησης δικτύου ή χαμένου πακέτου στο CAN bus της F1.
             # Δεν πειράζουμε το πρώτο frame (index 0). Για τα υπόλοιπα, βάζουμε πιθανότητα "παγώματος".
-            drop_probability = 0.20 # 20% πιθανότητα να κολλήσει το frame
-            for t in range(1, self.window_size):
-                if np.random.rand() < drop_probability:
-                    # Το σήμα κόλλησε! Αντιγράφουμε τις μετρήσεις του προηγούμενου χρονικού βήματος.
-                    kinematics_1d[t] = kinematics_1d[t-1] 
+            if self.augment:
+                drop_probability = 0.20 # 20% πιθανότητα να κολλήσει το frame
+              
+                for t in range(1, self.window_size):
+                    if np.random.rand() < drop_probability:
+                        # Το σήμα κόλλησε! Αντιγράφουμε τις μετρήσεις του προηγούμενου χρονικού βήματος.
+                        kinematics_1d[t] = kinematics_1d[t-1] 
 
             # 5. ΚΑΝΟΝΙΚΟΠΟΙΗΣΗ
             # Εφαρμόζεται ΠΡΙΝ το broadcasting για να είναι αριθμητικά σταθερά τα δεδομένα.
@@ -80,16 +87,25 @@ class FNOSloshDataset(Dataset): # Ορισμός της κλάσης μας πο
             # "Ξεχείλωμα" σε (window_size, 9, 32, 32, 32).
             kinematics_3d = np.broadcast_to(kinematics_expanded, (self.window_size, 9, 32, 32, 32))
 
-            # 7. ΤΟ 3D ΥΓΡΟ ΚΑΙ Η ΜΑΣΚΑ (2 Κανάλια)
-            # Reshape υγρού σε (window, 1, 32, 32, 32).
+            # 7. ΤΑ ΔΥΝΑΜΙΚΑ ΔΕΔΟΜΕΝΑ (Υγρό + Κινηματική = 10 Κανάλια)
+            # Reshape υγρού σε (window, 1, 32, 32, 32)
             fluid_3d = voxel_grids_array[start_idx:end_idx].reshape(self.window_size, 1, 32, 32, 32)
             
-            # Tile μάσκας σε (window, 1, 32, 32, 32).
-            mask_3d = np.tile(self.mask_grid.reshape(1, 1, 32, 32, 32), (self.window_size, 1, 1, 1, 1))
+            # Ενώνουμε το Υγρό (1) με την Κινηματική (9) για κάθε χρονικό βήμα. 
+            # Σχήμα: (10, 10, 32, 32, 32)
+            dynamic_features = np.concatenate((fluid_3d, kinematics_3d), axis=1)
+            
+            # "Λιώνουμε" (flatten) τον Χρόνο και τα Κανάλια μαζί. 
+            # Από (10, 10, 32, 32, 32) γίνεται (100, 32, 32, 32)
+            dynamic_flattened = dynamic_features.reshape(self.window_size * 10, 32, 32, 32)
 
-            # 8. Ο ΑΠΟΛΥΤΟΣ ΕΝΟΠΟΙΗΜΕΝΟΣ TENSOR (11 Κανάλια)
-            # Τελικό σχήμα: (window_size, 11, 32, 32, 32).
-            unified_input = np.concatenate((fluid_3d, mask_3d, kinematics_3d), axis=1)
+            # 8. ΤΟ ΣΤΑΤΙΚΟ ΔΕΔΟΜΕΝΟ (Η Μάσκα = 1 Κανάλι)
+            # Παίρνουμε τη μάσκα ΜΙΑ ΦΟΡΑ. Σχήμα: (1, 32, 32, 32)
+            mask_1d = self.mask_grid.reshape(1, 32, 32, 32)
+
+            # Ο ΑΠΟΛΥΤΟΣ ΕΝΟΠΟΙΗΜΕΝΟΣ TENSOR (101 Κανάλια)
+            # Τελικό Σχήμα: (101, 32, 32, 32)
+            unified_input = np.concatenate((dynamic_flattened, mask_1d), axis=0)
 
             # 9. Ο ΣΤΟΧΟΣ ΣΤΟ ΜΕΛΛΟΝ (ΤΙ ΠΡΕΠΕΙ ΝΑ ΠΡΟΒΛΕΨΕΙ ΤΟ FNO - 6 Features)
             target_q = q_array[target_idx, 5:7] # Γωνίες υγρού (θl, φl) στο μέλλον.

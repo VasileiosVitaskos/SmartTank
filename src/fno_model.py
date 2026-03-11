@@ -23,7 +23,7 @@ class SpectralConv3d(nn.Module):
 
 
     def forward(self, x):
-        x_ft = torch.fft.rfftn(x, dim=[-3, -2, -1],norm="forward")
+        x_ft = torch.fft.rfftn(x, dim=[-3, -2, -1],norm="ortho")
         batchsize = x.shape[0]
         out_ft = torch.zeros(batchsize, self.out_channels, x.size(-3), x.size(-2), x_ft.size(-1),  dtype=torch.complex64, device=x.device)
         out_ft[:, :, :self.modes1, :self.modes2, :self.modes3] = self.compl_mul3d(x_ft[:, :, :self.modes1, :self.modes2, :self.modes3], self.weights1)
@@ -31,7 +31,7 @@ class SpectralConv3d(nn.Module):
         out_ft[:, :, :self.modes1, -self.modes2:, :self.modes3] = self.compl_mul3d(x_ft[:, :, :self.modes1, -self.modes2:, :self.modes3], self.weights3)
         out_ft[:, :, -self.modes1:, -self.modes2:, :self.modes3] = self.compl_mul3d(x_ft[:, :, -self.modes1:, -self.modes2:, :self.modes3], self.weights4)
 
-        return torch.fft.irfftn(out_ft, s=(x.size(-3), x.size(-2), x.size(-1)), dim=[-3, -2, -1],norm="backward")
+        return torch.fft.irfftn(out_ft, s=(x.size(-3), x.size(-2), x.size(-1)), dim=[-3, -2, -1],norm="ortho")
 
 # Κλάση συνέλιξη είναι το "bypass" (ή skip connection)    
 class FNOBlock(nn.Module):

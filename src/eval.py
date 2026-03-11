@@ -9,15 +9,22 @@ from fno_model import FNO3d
 from fno_dataset import FNOSloshDataset
 
 def determine_bin(sample_idx):
-    """Κατηγοριοποιεί τα σενάρια ακριβώς όπως ορίστηκαν στον GeneratorV2"""
-    if sample_idx < 1000: return "Bin_1_Normal_1G"
-    elif sample_idx < 3500: return "Bin_2_Pitch_Roll_Stable"
-    elif sample_idx < 5000: return "Bin_3_Pitch_Roll_Aggressive"
-    elif sample_idx < 6000: return "Bin_4_Car_Body_Disturbance"
-    elif sample_idx < 7000: return "Bin_5_Longitudinal_Braking"
-    elif sample_idx < 8000: return "Bin_6_Lateral_Cornering"
-    elif sample_idx < 11000: return "Bin_7_Complex_Combined"
-    else: return "Bin_8_Extreme_LowFuel_Unstable"
+    if sample_idx < 1000: 
+        return "Bin_1_Static_Random_1G"
+    elif sample_idx < 3500: 
+        return "Bin_2_SineWave_0.5G"
+    elif sample_idx < 5000: 
+        return "Bin_3_Hard_Braking_4G"            # Εδώ είναι το 4G Braking (-40 m/s^2)
+    elif sample_idx < 6000: 
+        return "Bin_4_Gimbal_Saturation"          # Εδώ μηδενίζονται τα dq_current[3,4] στο step 15
+    elif sample_idx < 7000: 
+        return "Bin_5_Longitudinal_1G"
+    elif sample_idx < 8000: 
+        return "Bin_6_LowFuel_SineWave"           # Fill ratio 0.05-0.15 με κυματισμό
+    elif sample_idx < 11000: 
+        return "Bin_7_Sensor_Noise_Dynamics"      # Εδώ μπαίνει θόρυβος q_noisy, dq_noisy
+    else: 
+        return "Bin_8_Active_Gimbal_Torque_Extrm" # Εδώ έχουμε target_tau στα μοτέρ και Extreme Gs
 
 def evaluate_exact_physics(model_path):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -29,7 +36,7 @@ def evaluate_exact_physics(model_path):
     model.eval()
     
     # 2. Φόρτωση Δεδομένων (ΧΩΡΙΣ SHUFFLE για να ξέρουμε τα IDs)
-    dataset = FNOSloshDataset(data_dir=Config.DATA_DIR, x_mean=Config.X_MEAN, x_std=Config.X_STD, y_mean=Config.Y_MEAN, y_std=Config.Y_STD)
+    dataset = FNOSloshDataset(data_dir=Config.DATA_DIR, x_mean=Config.X_MEAN, x_std=Config.X_STD, y_mean=Config.Y_MEAN, y_std=Config.Y_STD, augment=False)
     eval_loader = DataLoader(dataset, batch_size=Config.BATCH_SIZE, shuffle=False)
     
     # Μεταβλητές απο-κανονικοποίησης

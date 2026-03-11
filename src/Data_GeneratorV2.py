@@ -99,13 +99,9 @@ class DataGeneratorV2:
     def generate_dataset(self):
         from config import Config # Εισαγωγή του Config
         
-        # Ορίζουμε ως app_dir κατευθείαν τον φάκελο F1 του Config!
-        app_dir = Config.DATA_DIR 
-        os.makedirs(app_dir, exist_ok=True)
-        
         for app_name, profile in self.app_profiles.items():
             print(f"Ξεκινάει η παραγωγή : {app_name}")
-            app_dir = os.path.join(base_dir, app_name)
+            app_dir = os.path.join(Config.ROOT_DIR, app_name)
             os.makedirs(app_dir, exist_ok=True)
             
             tank = SmartTankV2()

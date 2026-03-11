@@ -11,8 +11,10 @@ class Config:
     # Πάει ένα επίπεδο πίσω για να βρει τον root φάκελο ('FNO_SLOSHING')
     ROOT_DIR = os.path.dirname(SRC_DIR)
     
+    ACTIVE_PROFILE = "F1"
+
     # Ενώνει το root με τον φάκελο 'F1' που έχει τα δεδομένα
-    DATA_DIR = os.path.join(ROOT_DIR, "F1") 
+    DATA_DIR = os.path.join(ROOT_DIR, ACTIVE_PROFILE) 
     
     # Αποθηκεύει το μοντέλο στον root φάκελο
     SAVE_MODEL_PATH = os.path.join(ROOT_DIR, "fno_slosh_model.pth")
@@ -27,7 +29,7 @@ class Config:
     # ==========================================
     # 3. ΑΡΧΙΤΕΚΤΟΝΙΚΗ ΤΟΥ 3D FNO (TUNING)
     # ==========================================
-    IN_CHANNELS = 11           # Ο 3D Τανυστής Εισόδου (1 Fluid + 1 Mask + 9 Broadcasted Kinematics)
+    IN_CHANNELS = 10 * WINDOW_SIZE  + 1       # Ο 3D Τανυστής Εισόδου (1 Fluid + 1 Mask + 9 Broadcasted Kinematics)
     OUT_CHANNELS = 6           # Στόχος (θl, φl, dθl, dφl, ddθl, ddφl)
     
     MODES_X = 8                # Συχνότητες Fourier στον άξονα X
