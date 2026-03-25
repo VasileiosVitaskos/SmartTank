@@ -6,6 +6,7 @@ from config import Config
 from fno_dataset import FNOSloshDataset
 from fno_model import FNO3d
 from loss_func import KinematicSobolevLoss
+import os
 
 
 
@@ -16,6 +17,12 @@ def main():
     dataset = FNOSloshDataset(data_dir = Config.DATA_DIR, x_mean=Config.X_MEAN, x_std=Config.X_STD, y_mean=Config.Y_MEAN, y_std=Config.Y_STD)
     dataloader = DataLoader(dataset, batch_size=Config.BATCH_SIZE, shuffle =True) 
     model = FNO3d().to(device)
+    if os.path.exists(Config.SAVE_MODEL_PATH):
+        print(f"[*] Βρέθηκε υπάρχον μοντέλο: {Config.SAVE_MODEL_PATH}")
+        model.load_state_dict(torch.load(Config.SAVE_MODEL_PATH, map_location=device, weights_only=True))
+        print("[*] Συνεχίζουμε το Fine-Tuning...")
+    else:
+        print("[*] Δεν βρέθηκε παλιό μοντέλο. Ξεκινάμε από το μηδέν.")
     criterion = KinematicSobolevLoss() #Sobolev Loss (H2 norm) 
     optimizer = optim.Adam(model.parameters(), lr=Config.LEARNING_RATE, weight_decay=Config.WEIGHT_DECAY)
     scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=Config.SCHEDULER_STEP,gamma=Config.SCHEDULER_GAMMA)

@@ -3,9 +3,10 @@ from torch.utils.data import Dataset # Εισαγωγή της κλάσης Data
 import h5py # Εισαγωγή της h5py για την ανάγνωση των συμπιεσμένων αρχείων δεδομένων μας (.h5).
 import numpy as np # Εισαγωγή της numpy για γρήγορους μαθηματικούς υπολογισμούς και διαχείριση πινάκων στην CPU.
 import os # Εισαγωγή της os για λειτουργίες συστήματος, όπως η πλοήγηση στους φακέλους του λειτουργικού.
+from config import Config
 
 class FNOSloshDataset(Dataset): # Ορισμός της κλάσης μας που κληρονομεί από το Dataset, ώστε να είναι συμβατή με τον DataLoader του PyTorch.
-    def __init__(self, data_dir=None, dt=0.01, window_size=10, prediction_horizon=25, x_mean=None, x_std=None, y_mean=None, y_std=None, augment=True): # Ο κατασκευαστής. Σημείωση: το prediction_horizon έγινε default 25 (0.25s) για F1.
+    def __init__(self, data_dir=None, dt=Config.DT, window_size=Config.WINDOW_SIZE, prediction_horizon=Config.PREDICTION_HORIZON, x_mean=None, x_std=None, y_mean=None, y_std=None, augment=True): 
         self.dt = dt # Αποθήκευση του χρονικού βήματος (0.01s) της προσομοίωσης.
         self.window_size = window_size # Ορισμός του μεγέθους του ιστορικού παραθύρου (πόσα καρέ βλέπει στο παρελθόν).
         self.prediction_horizon = prediction_horizon # Ορισμός του χρονικού ορίζοντα (πόσα βήματα στο μέλλον πρέπει να προβλέψει).

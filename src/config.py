@@ -23,8 +23,8 @@ class Config:
     # 2. ΠΑΡΑΜΕΤΡΟΙ ΦΥΣΙΚΗΣ & ΧΡΟΝΟΥ
     # ==========================================
     DT = 0.01                  # Χρονικό βήμα προσομοίωσης (sec)
-    WINDOW_SIZE = 10           # Πόσα βήματα στο παρελθόν κοιτάει το μοντέλο
-    PREDICTION_HORIZON = 25    # F1 Setup: 250ms στο μέλλον για να προλαβαίνει ο MPC
+    WINDOW_SIZE = 25          # Πόσα βήματα στο παρελθόν κοιτάει το μοντέλο
+    PREDICTION_HORIZON = 10    # F1 Setup: 100ms 
     
     # ==========================================
     # 3. ΑΡΧΙΤΕΚΤΟΝΙΚΗ ΤΟΥ 3D FNO (TUNING)
@@ -43,8 +43,8 @@ class Config:
     # 4. ΠΑΡΑΜΕΤΡΟΙ ΕΚΠΑΙΔΕΥΣΗΣ (TRAINING)
     # ==========================================
     BATCH_SIZE = 32            # Πόσα σενάρια βλέπει ταυτόχρονα (Για 15000 samples, 32 είναι ιδανικό)
-    EPOCHS = 100               # Πόσες φορές θα δει όλο το dataset
-    LEARNING_RATE = 1e-3       # Πόσο γρήγορα προσαρμόζει τα βάρη του (0.001)
+    EPOCHS = 500               # Πόσες φορές θα δει όλο το dataset
+    LEARNING_RATE = 1e-3      # Πόσο γρήγορα προσαρμόζει τα βάρη του (0.001)
     
     # Regularization (Για το Overfitting)
     WEIGHT_DECAY = 1e-4        # L2 Penalty στα βάρη (αποτρέπει το overfitting)
@@ -76,7 +76,7 @@ class Config:
     # ==========================================
     LOSS_LAMBDA_POS = 1.0
     LOSS_LAMBDA_VEL = 0.8
-    LOSS_LAMBDA_ACC = 0.2  
+    LOSS_LAMBDA_ACC = 0.01  
     LOSS_HUBER_DELTA = 1.0
     
   
