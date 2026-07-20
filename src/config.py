@@ -43,14 +43,14 @@ class Config:
     # 4. ΠΑΡΑΜΕΤΡΟΙ ΕΚΠΑΙΔΕΥΣΗΣ (TRAINING)
     # ==========================================
     BATCH_SIZE = 32            # Πόσα σενάρια βλέπει ταυτόχρονα (Για 15000 samples, 32 είναι ιδανικό)
-    EPOCHS = 500               # Πόσες φορές θα δει όλο το dataset
-    LEARNING_RATE = 1e-3      # Πόσο γρήγορα προσαρμόζει τα βάρη του (0.001)
+    EPOCHS = 50               # Πόσες φορές θα δει όλο το dataset
+    LEARNING_RATE = 1e-4     # Πόσο γρήγορα προσαρμόζει τα βάρη του (0.001)
     
     # Regularization (Για το Overfitting)
     WEIGHT_DECAY = 1e-4        # L2 Penalty στα βάρη (αποτρέπει το overfitting)
     
     # Learning Rate Scheduler (Μειώνει το LR καθώς προχωράει η εκπαίδευση)
-    SCHEDULER_STEP = 20        # Κάθε 20 epochs...
+    SCHEDULER_STEP = 5        # Κάθε 5 epochs...
     SCHEDULER_GAMMA = 0.5      # ...υποδιπλασιάζει το Learning Rate
 
     # ==========================================
