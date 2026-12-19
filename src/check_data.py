@@ -4,16 +4,17 @@ import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 import os
+import sys
 
 from config import Config 
 
 
-file_path = os.path.join(Config.DATA_DIR, "sequence_11702.h5") 
+file_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(Config.DATA_DIR, "sequence_11702.h5")
 
 
 visuals_dir = os.path.join(Config.ROOT_DIR, "visuals")
 os.makedirs(visuals_dir, exist_ok=True) 
-output_video_path = os.path.join(visuals_dir, "sequence_11702_Pro_Visualization.mp4")
+output_video_path = os.path.join(visuals_dir, os.path.basename(file_path).replace(".h5", "_Pro_Visualization.mp4"))
 
 
 def get_rotation_matrix(roll, pitch):

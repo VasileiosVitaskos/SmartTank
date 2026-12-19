@@ -1,0 +1,6 @@
+numpy
+sympy
+h5py
+matplotlib
+torch
+pandas
